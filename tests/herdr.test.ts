@@ -40,6 +40,12 @@ describe('herdrTarget', () => {
     })
     expect(herdrTarget({ HC_TERMINAL_ID: 't1', HERDR_APP_HOME: '/app' })).toMatchObject({ appHome: '/app', hc: ['hc'] })
     expect(herdrTarget({ HERDR_PANE_ID: '', HC_TERMINAL_ID: '' })).toBeNull()
+    expect(herdrTarget({ HERDR_PANE_ID: 'p1', HERDR_LIVE_CHAT: '1', HOME: '/home/person' })).toEqual({
+      kind: 'live-chat',
+      terminal: 'live-chat:p1',
+      appHome: '/home/person/.config/herdr-app',
+    })
+    expect(herdrTarget({ HERDR_PANE_ID: 'p1', HERDR_LIVE_CHAT: '0' })).toEqual({ kind: 'pane', pane: 'p1' })
   })
 
   test('an app home that is not an absolute path is none', () => {
@@ -115,6 +121,19 @@ describe('herdrReporter', () => {
       ['/home/person/.local/bin/hc', 'label', 't1', 'inbox.session=s1', HOME_SET, 'inbox.status=Ship it?'],
       ['/home/person/.local/bin/hc', 'label', 't1', 'inbox.session=', 'inbox.home=', 'inbox.status='],
     ])
+  })
+
+  test('a live-chat pane publishes without running a label command', async () => {
+    const ran: string[][] = []
+    const run: Run = async args => {
+      ran.push(args)
+      return { code: 1, stdout: '', stderr: 'must not run' }
+    }
+    const target = herdrTarget({ HERDR_PANE_ID: 'p1', HERDR_LIVE_CHAT: '1', HOME: '/home/person' })!
+    const report = herdrReporter()
+
+    expect(await report(run, async () => ({ target, tokens: { inbox: 'Ship it?' }, session: 's1' }))).toBe(true)
+    expect(ran).toEqual([])
   })
 })
 

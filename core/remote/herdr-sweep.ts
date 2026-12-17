@@ -1,5 +1,5 @@
 import type { Run } from '../domain/gh'
-import { HERDR_FORMAT, publishedSessionsFolder } from './herdr'
+import { HERDR_FORMAT, HERDR_LIVE_CHAT_PREFIX, publishedSessionsFolder } from './herdr'
 import { SESSION_LABEL } from './herdr-labels'
 import { isPublishedHere, unpublishSession } from './herdr-app'
 import { modTemporaryWrittenAt } from './herdr-install'
@@ -114,7 +114,13 @@ export async function sweepPublished(
     const id = name.slice(0, -'.json'.length)
     if (labelled.has(id)) continue
     const session = published(await files.read(`${folder}/${name}`).catch(() => null), id)
-    if (!session || session.terminal === ownTerminal || now - session.writtenAt < SWEEP_AFTER_MS) continue
+    if (
+      !session ||
+      session.terminal === ownTerminal ||
+      (typeof session.terminal === 'string' && session.terminal.startsWith(HERDR_LIVE_CHAT_PREFIX)) ||
+      now - session.writtenAt < SWEEP_AFTER_MS
+    )
+      continue
     await unpublishSession(files, appHome, id)
     removed.push(id)
   }

@@ -212,6 +212,7 @@ describe('sweepPublished', () => {
       '/app/inbox/sessions/broken.json': '{"format":1,',
       '/app/inbox/sessions/gone.json.5-ab.tmp': envelope('gone', old),
       '/app/inbox/sessions/here.json': envelope('here', old, 1, 't1'),
+      '/app/inbox/sessions/live.json': envelope('live', old, 1, 'live-chat:p9'),
     })
 
     expect(await sweepPublished(d.calls, '/app', new Set(['shown']), 't1', now)).toEqual(['gone'])
@@ -219,6 +220,7 @@ describe('sweepPublished', () => {
       '/app/inbox/sessions/broken.json',
       '/app/inbox/sessions/gone.json.5-ab.tmp',
       '/app/inbox/sessions/here.json',
+      '/app/inbox/sessions/live.json',
       '/app/inbox/sessions/newer.json',
       '/app/inbox/sessions/renamed.json',
       '/app/inbox/sessions/shown.json',

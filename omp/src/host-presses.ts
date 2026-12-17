@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Run } from '../../core/domain/gh'
-import { pressFolder } from '../../core/remote/herdr'
+import { herdrFilesTarget, pressFolder } from '../../core/remote/herdr'
 import type { HerdrTarget } from '../../core/remote/herdr'
 import type { HerdrFile } from '../../core/remote/herdr-press-file'
 import { followPresses, isPublishedHere, pressDrainer } from '../../core/remote/herdr-app'
@@ -99,8 +99,9 @@ export function ompPresses(
     follow: ctx => {
       stop()
       const id = sessionIdOf(ctx)
-      if (target?.kind === 'terminal' && target.appHome) {
-        const { appHome, terminal } = target
+      const filesTarget = herdrFilesTarget(target)
+      if (filesTarget?.appHome) {
+        const { appHome, terminal } = filesTarget
         const drain = pressDrainer(
           pressFiles,
           sessionId => isPublishedHere(path => readFile(path, 'utf8'), appHome, sessionId, 'omp', terminal),

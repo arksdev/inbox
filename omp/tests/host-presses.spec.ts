@@ -358,6 +358,38 @@ test('in a Herdr app terminal, a press the look ran itself records its result an
   expect(published().lastPress).toEqual({ id: 'p1', outcome: 'applied' })
 })
 
+test('in a live-chat pane, publishes the session and applies presses without running CLI commands', async () => {
+  const appHome = join(w.dir, 'herdr-app')
+  const target = { kind: 'live-chat', terminal: 'live-chat:p_lc1', appHome } as const
+  const { inbox, stepPress } = await withSteps({ ...deps(), herdrTarget: target })
+  await call('session_start', { type: 'session_start' })
+  const sessionFile = join(appHome, 'inbox/sessions/s1.json')
+  await until(() => existsSync(sessionFile))
+  const published = () => JSON.parse(readFileSync(sessionFile, 'utf8'))
+  expect(published().terminal).toBe('live-chat:p_lc1')
+  expect(w.execCalls.filter(c => c.command === 'herdr' || c.command === 'hc')).toEqual([])
+
+  const folder = join(appHome, 'inbox/presses/s1')
+  mkdirSync(folder, { recursive: true })
+  const press = {
+    format: 1,
+    id: 'p1',
+    pressedAt: 1,
+    press: stepPress(1),
+    holds: NO_HOLDS,
+    result: { error: 'no browser' },
+  }
+  writeFileSync(join(folder, 'p1.json'), JSON.stringify(press))
+
+  await until(() => isDrained(folder))
+  await settle()
+
+  expect(w.execCalls.filter(c => c.command === 'open')).toEqual([])
+  const screen = await inbox.screen(makeCtx())
+  expect(JSON.stringify(screen.view.lastActions[screen.view.needsYou.tasks[0]!.id]?.result)).toContain('no browser')
+  expect(published().lastPress).toEqual({ id: 'p1', outcome: 'applied' })
+})
+
 test('in a Herdr app terminal, a look file the look wrote counts the Status subjects it showed as seen, and saves no press', async () => {
   const appHome = join(w.dir, 'herdr-app')
   const target = { kind: 'terminal', terminal: 't1', appHome, hc: ['hc'], herdrApp: ['herdr-app'] } as const

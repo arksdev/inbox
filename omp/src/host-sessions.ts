@@ -15,7 +15,13 @@ import { isCompareInBackground } from '../../core/domain/press-messages'
 import { screenText } from '../../core/domain/inbox-text'
 import type { ScreenTab } from '../../core/domain/inbox-text'
 import { ghFinder, ghIn } from '../../core/domain/gh'
-import { CLEARED_TOKENS, delegatesInHerdr, herdrCheckGate, herdrTokens } from '../../core/remote/herdr'
+import {
+  CLEARED_TOKENS,
+  delegatesInHerdr,
+  herdrCheckGate,
+  herdrFilesTarget,
+  herdrTokens,
+} from '../../core/remote/herdr'
 import { publishedSession, unpublishSession } from '../../core/remote/herdr-app'
 import { endTurn, turnEnded } from '../../core/runtime/session-turns'
 import { forkedFrom, hasLedger, isUnseen, statusChanged } from '../../core/runtime/session-status'
@@ -132,7 +138,8 @@ export function sessionCalls(context: HostContext) {
     deps.background(reportSummary(id, left))
     const target = deps.herdrTarget
     if (!target) return
-    const appHome = target.kind === 'terminal' ? target.appHome : null
+    const filesTarget = herdrFilesTarget(target)
+    const appHome = filesTarget?.appHome ?? null
     deps.background(
       reportToHerdr(
         run,
@@ -143,7 +150,7 @@ export function sessionCalls(context: HostContext) {
           const now = deps.now()
           const openDialog = context.openDialogs.get(id)?.[0]
           const isPublished =
-            target.kind === 'terminal' &&
+            filesTarget !== null &&
             (await publishedSession(
               publishFiles,
               appHome,
@@ -156,7 +163,7 @@ export function sessionCalls(context: HostContext) {
                 host: 'omp',
                 agent: OMP.agent,
                 sessionId: id,
-                terminal: target.terminal,
+                terminal: filesTarget.terminal,
                 writtenAt: now,
                 projectFolder: memory.shownCwd?.(),
                 isFetchingPrs: prFetches.isFetching(id),
@@ -241,7 +248,7 @@ export function sessionCalls(context: HostContext) {
       await removal
       return false
     }
-    const appHome = target.kind === 'terminal' ? target.appHome : null
+    const appHome = herdrFilesTarget(target)?.appHome ?? null
     const [, isTaken] = await Promise.all([
       removal,
       reportToHerdr(

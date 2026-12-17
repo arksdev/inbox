@@ -79,6 +79,7 @@ export async function delegatesInHerdr(
   run: Run,
   target: HerdrTarget | null = null,
 ): Promise<Map<string, HerdrAgent> | null> {
+  if (target?.kind === 'live-chat') return null
   if (target?.kind === 'terminal')
     return delegatesInHc(
       target,
@@ -222,6 +223,7 @@ type HerdrReport = { target: HerdrTarget; tokens: HerdrTokens; session: string |
 
 function reportCommand(r: HerdrReport, hc = 'hc'): string[] {
   if (r.target.kind === 'pane') return paneReport(r.target.pane, r.tokens, r.seq)
+  if (r.target.kind === 'live-chat') return ['live-chat', r.target.terminal]
   const home = r.session === null ? '' : (r.target.appHome ?? '')
   const labels = { [SESSION_LABEL]: r.session ?? '', [HOME_LABEL]: home, ...herdrLabels(r.tokens) }
 
@@ -277,6 +279,8 @@ export function herdrReporter(
   const runReport = async (run: Run, r: HerdrReport) => {
     const options = { cwd: '/', timeoutMs: HERDR_TIMEOUT_MS }
     if (r.target.kind === 'pane') return run(reportCommand(r), options)
+    // A live-chat pane has no hc label command: its session is published to files only.
+    if (r.target.kind === 'live-chat') return { code: 0, stdout: '', stderr: '' }
     for (const hc of hcFound ? [hcFound] : r.target.hc) {
       const result = await run(reportCommand(r, hc), options)
       if (result.code === UNSTARTABLE_CODE) continue
@@ -350,15 +354,20 @@ function reportProblem(r: HerdrReport, result: Awaited<ReturnType<Run>> | null):
 }
 
 /**
- * Where a host reports: a pane of Herdr's terminal multiplexer, which sets `HERDR_PANE_ID`, or a terminal of the Herdr
- * app, which sets `HC_TERMINAL_ID`. Null outside Herdr. An app terminal also names the app's settings folder, where
- * the host publishes its session, and the `hc` and `herdr-app` commands to try in order: the one on `PATH`, then the
- * one in `~/.local/bin`, where Herdr's installer puts it. The settings folder is null when `HERDR_APP_HOME` or `HOME` is not an
- * absolute path, since a host's file calls and its `mv` can resolve a relative one against different folders.
+ * Where a host reports: a pane of Herdr's terminal multiplexer, which sets `HERDR_PANE_ID`, a live-chat pane of the
+ * Herdr app, which sets `HERDR_LIVE_CHAT=1` beside `HERDR_PANE_ID`, or a terminal of the Herdr app, which sets
+ * `HC_TERMINAL_ID`. Null outside Herdr. An app terminal also names the app's settings folder, where the host publishes
+ * its session, and the `hc` and `herdr-app` commands to try in order: the one on `PATH`, then the one in `~/.local/bin`,
+ * where Herdr's installer puts it. The settings folder is null when `HERDR_APP_HOME` or `HOME` is not an absolute path,
+ * since a host's file calls and its `mv` can resolve a relative one against different folders.
  */
 export type HerdrTarget =
   | { kind: 'pane'; pane: string }
+  | { kind: 'live-chat'; terminal: string; appHome: string | null }
   | { kind: 'terminal'; terminal: string; appHome: string | null; hc: readonly string[]; herdrApp: readonly string[] }
+
+/** Prefix of a Herdr app live-chat pane's address, as in `terminal.list` and session envelopes. */
+export const HERDR_LIVE_CHAT_PREFIX = 'live-chat:'
 
 /** The Herdr app's settings folder: `HERDR_APP_HOME`, else `~/.config/herdr-app`. Null unless it is an absolute path. */
 export function herdrAppHome(env: Readonly<Record<string, string | undefined>>): string | null {
@@ -370,7 +379,10 @@ export function herdrAppHome(env: Readonly<Record<string, string | undefined>>):
 
 export function herdrTarget(env: Readonly<Record<string, string | undefined>>): HerdrTarget | null {
   const pane = env.HERDR_PANE_ID
-  if (pane) return { kind: 'pane', pane }
+  if (pane)
+    return env.HERDR_LIVE_CHAT === '1'
+      ? { kind: 'live-chat', terminal: `${HERDR_LIVE_CHAT_PREFIX}${pane}`, appHome: herdrAppHome(env) }
+      : { kind: 'pane', pane }
   const terminal = env.HC_TERMINAL_ID
   if (!terminal) return null
   const home = env.HOME?.startsWith('/') ? env.HOME : null
@@ -379,6 +391,11 @@ export function herdrTarget(env: Readonly<Record<string, string | undefined>>): 
   const installed = (name: string) => (home ? [name, `${home}/.local/bin/${name}`] : [name])
 
   return { kind: 'terminal', terminal, appHome, hc: installed('hc'), herdrApp: installed('herdr-app') }
+}
+
+/** The targets whose session the host publishes to app files and whose presses it reads: app terminals and live-chat panes. */
+export function herdrFilesTarget(target: HerdrTarget | null): Exclude<HerdrTarget, { kind: 'pane' }> | null {
+  return target && target.kind !== 'pane' ? target : null
 }
 
 /**
