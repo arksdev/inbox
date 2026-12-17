@@ -6624,6 +6624,8 @@ var HERDR_AGENT_LIST = ["herdr", "agent", "list"];
 var HERDR_STATUSES = ["idle", "working", "blocked", "done", "unknown"];
 var HERDR_CHECK_MS = 30000;
 async function delegatesInHerdr(o, run, target = null) {
+  if (target?.kind === "live-chat")
+    return null;
   if (target?.kind === "terminal")
     return delegatesInHc(target, run, (name) => o?.children.some((c) => c.ref === delegateRef(name) && c.endedAt === null) ?? false);
   if (!hasRunningDelegate(o))
@@ -6713,6 +6715,8 @@ function paneReport(pane, tokens, seq) {
 function reportCommand(r, hc = "hc") {
   if (r.target.kind === "pane")
     return paneReport(r.target.pane, r.tokens, r.seq);
+  if (r.target.kind === "live-chat")
+    return ["live-chat", r.target.terminal];
   const home = r.session === null ? "" : r.target.appHome ?? "";
   const labels = { [SESSION_LABEL]: r.session ?? "", [HOME_LABEL]: home, ...herdrLabels(r.tokens) };
   return [
@@ -6740,6 +6744,8 @@ function herdrReporter(log) {
     const options = { cwd: "/", timeoutMs: HERDR_TIMEOUT_MS };
     if (r.target.kind === "pane")
       return run(reportCommand(r), options);
+    if (r.target.kind === "live-chat")
+      return { code: 0, stdout: "", stderr: "" };
     for (const hc of hcFound ? [hcFound] : r.target.hc) {
       const result = await run(reportCommand(r, hc), options);
       if (result.code === UNSTARTABLE_CODE)
@@ -6801,6 +6807,7 @@ function reportProblem(r, result) {
   const why = result.stderr.trim();
   return `Herdr report failed with exit ${result.code}${why ? `: ${why}` : "."}`;
 }
+var HERDR_LIVE_CHAT_PREFIX = "live-chat:";
 function herdrAppHome(env) {
   const home = env.HOME?.startsWith("/") ? env.HOME : null;
   const named = env.HERDR_APP_HOME;
@@ -6809,7 +6816,7 @@ function herdrAppHome(env) {
 function herdrTarget(env) {
   const pane = env.HERDR_PANE_ID;
   if (pane)
-    return { kind: "pane", pane };
+    return env.HERDR_LIVE_CHAT === "1" ? { kind: "live-chat", terminal: `${HERDR_LIVE_CHAT_PREFIX}${pane}`, appHome: herdrAppHome(env) } : { kind: "pane", pane };
   const terminal = env.HC_TERMINAL_ID;
   if (!terminal)
     return null;
@@ -6817,6 +6824,9 @@ function herdrTarget(env) {
   const appHome = herdrAppHome(env);
   const installed = (name) => home ? [name, `${home}/.local/bin/${name}`] : [name];
   return { kind: "terminal", terminal, appHome, hc: installed("hc"), herdrApp: installed("herdr-app") };
+}
+function herdrFilesTarget(target) {
+  return target && target.kind !== "pane" ? target : null;
 }
 function herdrLabels(tokens) {
   return Object.fromEntries(Object.entries(tokens).map(([name, value]) => [
@@ -19857,7 +19867,7 @@ async function sweepPublished(files, appHome, labelled, ownTerminal, now) {
     if (labelled.has(id))
       continue;
     const session = published(await files.read(`${folder}/${name}`).catch(() => null), id);
-    if (!session || session.terminal === ownTerminal || now - session.writtenAt < SWEEP_AFTER_MS)
+    if (!session || session.terminal === ownTerminal || typeof session.terminal === "string" && session.terminal.startsWith(HERDR_LIVE_CHAT_PREFIX) || now - session.writtenAt < SWEEP_AFTER_MS)
       continue;
     await unpublishSession(files, appHome, id);
     removed.push(id);
@@ -20090,8 +20100,9 @@ function ompPresses(target, stateFolder, calls, log) {
     follow: (ctx) => {
       stop();
       const id = sessionIdOf(ctx);
-      if (target?.kind === "terminal" && target.appHome) {
-        const { appHome, terminal } = target;
+      const filesTarget = herdrFilesTarget(target);
+      if (filesTarget?.appHome) {
+        const { appHome, terminal } = filesTarget;
         const drain = pressDrainer(pressFiles, (sessionId) => isPublishedHere((path) => readFile6(path, "utf8"), appHome, sessionId, "omp", terminal), (_id, file) => calls.herdrFile(ctx, file), log);
         follow(() => pressFolder(appHome, id), (folder, found) => drain(folder, id, found), false);
       }
@@ -20450,7 +20461,8 @@ function sessionCalls(context) {
     const target = deps.herdrTarget;
     if (!target)
       return;
-    const appHome = target.kind === "terminal" ? target.appHome : null;
+    const filesTarget = herdrFilesTarget(target);
+    const appHome = filesTarget?.appHome ?? null;
     deps.background(reportToHerdr(run, async () => {
       if (appHome && left)
         await unpublishSession(publishFiles, appHome, left).catch(() => {
@@ -20460,7 +20472,7 @@ function sessionCalls(context) {
       const commands = await commandsOf(ompCommandStore(dir, id, deps.now), s);
       const now = deps.now();
       const openDialog = context.openDialogs.get(id)?.[0];
-      const isPublished = target.kind === "terminal" && await publishedSession(publishFiles, appHome, {
+      const isPublished = filesTarget !== null && await publishedSession(publishFiles, appHome, {
         receipts: remoteReceipts(commands),
         viewers: remoteViewerReceipts(viewerLeases.peek(id)),
         remoteProtocol: 2,
@@ -20469,7 +20481,7 @@ function sessionCalls(context) {
         host: "omp",
         agent: OMP2.agent,
         sessionId: id,
-        terminal: target.terminal,
+        terminal: filesTarget.terminal,
         writtenAt: now,
         projectFolder: memory.shownCwd?.(),
         isFetchingPrs: prFetches.isFetching(id),
@@ -20520,7 +20532,7 @@ function sessionCalls(context) {
       await removal;
       return false;
     }
-    const appHome = target.kind === "terminal" ? target.appHome : null;
+    const appHome = herdrFilesTarget(target)?.appHome ?? null;
     const [, isTaken] = await Promise.all([
       removal,
       reportToHerdr(run, async () => {
